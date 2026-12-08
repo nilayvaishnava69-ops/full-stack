@@ -1,0 +1,445 @@
+code 1 - 
+const express = require('express');
+const app = express();
+
+app.use(express.json());
+
+// 1. Repository Layer - Database operations
+class UserRepository {
+    async findAll() {
+        return [
+            { id: 1, name: "Rahul", active: true },
+            { id: 2, name: "Aman", active: false },
+            { id: 3, name: "Rohit", active: true }
+        ];
+    }
+}
+
+// 2. Service Layer - Business logic
+class UserService {
+    constructor(userRepository) {
+        this.userRepository = userRepository;
+    }
+
+    async getUsers() {
+        const users = await this.userRepository.findAll();
+        return users.filter(user => user.active);
+    }
+}
+
+// 3. Controller Layer - Request and response
+function createUserController(userService) {
+    return {
+        getUsers: async (req, res) => {
+            try {
+                const users = await userService.getUsers();
+                res.status(200).json(users);
+            } catch (error) {
+                res.status(500).json({ message: error.message });
+            }
+        }
+    };
+}
+
+// 4. Route Layer - API endpoint
+const userRepository = new UserRepository();
+const userService = new UserService(userRepository);
+const userController = createUserController(userService);
+
+app.get('/api/users', userController.getUsers);
+
+// Start server
+app.listen(3000, () => {
+    console.log("Server running on port 3000");
+});
+
+// 5. Unit Test - Using a fake repository
+async function testUserService() {
+    const fakeRepository = {
+        findAll: async () => [
+            { id: 1, name: "Rahul", active: true },
+            { id: 2, name: "Aman", active: false }
+        ]
+    };
+
+    const testService = new UserService(fakeRepository);
+    const result = await testService.getUsers();
+
+    console.log("Unit Test Passed:", result.length === 1);
+}
+
+testUserService();
+
+
+
+
+
+code 2 - 
+
+
+const express = require("express");
+const cors = require("cors");
+const request = require("supertest");
+
+// ==================================
+// 1. PRODUCT DATABASE
+// ==================================
+
+const products = [
+  {
+    id: 1,
+    name: "Wireless Headphones",
+    description: "Bluetooth headphones with noise cancellation",
+    price: 1999
+  },
+  {
+    id: 2,
+    name: "Gaming Mouse",
+    description: "Wireless gaming mouse with RGB lighting",
+    price: 899
+  },
+  {
+    id: 3,
+    name: "Mechanical Keyboard",
+    description: "RGB mechanical keyboard for gaming",
+    price: 2499
+  },
+  {
+    id: 4,
+    name: "Bluetooth Speaker",
+    description: "Portable wireless audio speaker",
+    price: 1499
+  }
+];
+
+// ==================================
+// 2. REPOSITORY - SEARCH INDEX
+// ==================================
+
+class ProductRepository {
+
+  constructor(data) {
+    this.data = data;
+    this.index = new Map();
+
+    data.forEach(product => {
+      const text =
+        `${product.name} ${product.description}`.toLowerCase();
+
+      const words = text.match(/[\p{L}\p{N}]+/gu) || [];
+
+      words.forEach(word => {
+        if (!this.index.has(word)) {
+          this.index.set(word, new Set());
+        }
+
+        this.index.get(word).add(product.id);
+      });
+    });
+  }
+
+  search(query) {
+    const words = query.toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) || [];
+
+    if (!words.length) return [];
+
+    const ids = new Set();
+
+    words.forEach(word => {
+      this.index.get(word)?.forEach(id => ids.add(id));
+    });
+
+    return this.data.filter(product => ids.has(product.id));
+  }
+}
+
+// ==================================
+// 3. SERVICE - BUSINESS LOGIC
+// ==================================
+
+class ProductService {
+
+  constructor(repository) {
+    this.repository = repository;
+  }
+
+  searchProducts(query) {
+    if (!query || !query.trim()) return [];
+
+    return this.repository.search(query.trim());
+  }
+}
+
+// ==================================
+// 4. CONTROLLER
+// ==================================
+
+class ProductController {
+
+  constructor(service) {
+    this.service = service;
+  }
+
+  search = (req, res) => {
+    try {
+      const query = req.query.q || "";
+
+      const results = this.service.searchProducts(query);
+
+      res.json({
+        query,
+        total: results.length,
+        products: results
+      });
+
+    } catch (error) {
+      res.status(500).json({
+        message: "Search failed"
+      });
+    }
+  };
+}
+
+// ==================================
+// 5. DEPENDENCY INJECTION + ROUTES
+// ==================================
+
+function createApp(data = products) {
+  const app = express();
+
+  app.use(cors());
+  app.use(express.json());
+
+  const repository = new ProductRepository(data);
+  const service = new ProductService(repository);
+  const controller = new ProductController(service);
+
+  app.get("/api/products/search", controller.search);
+
+  return app;
+}
+
+const app = createApp();
+
+// ==================================
+// 6. BACKEND UNIT TESTS
+// ==================================
+
+async function runTests() {
+
+  const testApp = createApp(products);
+
+  // Test 1: Search matching products
+  const result1 = await request(testApp)
+    .get("/api/products/search?q=wireless");
+
+  console.assert(result1.status === 200);
+  console.assert(result1.body.total === 3);
+
+  // Test 2: Search gaming products
+  const result2 = await request(testApp)
+    .get("/api/products/search?q=gaming");
+
+  console.assert(result2.body.total === 2);
+
+  // Test 3: Empty query
+  const result3 = await request(testApp)
+    .get("/api/products/search?q=");
+
+  console.assert(result3.body.total === 0);
+
+  // Test 4: No matching products
+  const result4 = await request(testApp)
+    .get("/api/products/search?q=unknown");
+
+  console.assert(result4.body.total === 0);
+
+  console.log("All backend tests completed!");
+}
+
+// Run tests using: node server.js --test
+if (require.main === module) {
+  if (process.argv.includes("--test")) {
+    runTests().catch(console.error);
+  } else {
+    app.listen(5000, () => {
+      console.log("Server running on port 5000");
+    });
+  }
+}
+
+module.exports = { app, createApp, ProductRepository, ProductService };
+
+
+
+
+
+import React, { useState, useEffect } from "react";
+import { createRoot } from "react-dom/client";
+import "./style.css";
+
+// ==================================
+// HIGHLIGHT MATCHING KEYWORDS
+// ==================================
+
+function Highlight({ text, query }) {
+
+  const words = query.trim().split(/\s+/)
+    .filter(Boolean)
+    .map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+
+  if (!words.length) return text;
+
+  const regex = new RegExp(`(${words.join("|")})`, "gi");
+
+  return text.split(regex).map((part, index) => {
+    const matched = words.some(
+      word => new RegExp(`^${word}$`, "i").test(part)
+    );
+
+    return matched
+      ? <mark key={index}>{part}</mark>
+      : part;
+  });
+}
+
+// ==================================
+// PRODUCT SEARCH COMPONENT
+// ==================================
+
+function App() {
+
+  const [query, setQuery] = useState("");
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+
+    if (!query.trim()) {
+      setProducts([]);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+
+    const timer = setTimeout(async () => {
+
+      try {
+        setLoading(true);
+
+        const response = await fetch(
+          `http://localhost:5000/api/products/search?q=${encodeURIComponent(query)}`,
+          { signal: controller.signal }
+        );
+
+        if (!response.ok) {
+          throw new Error("Search request failed");
+        }
+
+        const data = await response.json();
+
+        setProducts(data.products);
+
+      } catch (error) {
+        if (error.name !== "AbortError") {
+          setProducts([]);
+          console.error(error);
+        }
+
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+
+  }, [query]);
+
+  return (
+    <div className="container">
+
+      <h1>Product Search</h1>
+
+      <input
+        type="text"
+        placeholder="Search products..."
+        value={query}
+        onChange={e => setQuery(e.target.value)}
+      />
+
+      {loading && <p>Searching...</p>}
+
+      {!loading && products.map(product => (
+
+        <div className="card" key={product.id}>
+
+          <h3>
+            <Highlight text={product.name} query={query} />
+          </h3>
+
+          <p>
+            <Highlight
+              text={product.description}
+              query={query}
+            />
+          </p>
+
+          <h4>₹{product.price}</h4>
+
+        </div>
+
+      ))}
+
+      {!loading && query.trim() && products.length === 0 && (
+        <p>No products found!</p>
+      )}
+
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")).render(<App />);
+
+
+
+
+body {
+  font-family: Arial, sans-serif;
+  background: #f4f4f4;
+}
+
+.container {
+  max-width: 700px;
+  margin: 50px auto;
+  padding: 20px;
+}
+
+input {
+  width: 100%;
+  padding: 14px;
+  font-size: 16px;
+  box-sizing: border-box;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+}
+
+.card {
+  background: white;
+  padding: 15px;
+  margin-top: 15px;
+  border-radius: 8px;
+  border: 1px solid #ddd;
+}
+
+mark {
+  background: yellow;
+  font-weight: bold;
+}
